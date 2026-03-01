@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SATELLITE X - BUILD_092</title>
+    <style>
+        /* CSS written with 'functional' priority */
+        body { margin: 0; background: #000205; overflow: hidden; font-family: 'Consolas', monospace; }
+        canvas { display: block; image-rendering: -moz-crisp-edges; image-rendering: pixelated; }
+        
+        #hud {
+            position: absolute; top: 10px; left: 10px; color: #00f0ff;
+            text-shadow: 0 0 10px #00aaff; pointer-events: none; z-index: 5;
+        }
+
+        .ui-box {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            text-align: center; color: #fff; background: rgba(5, 5, 15, 0.95);
+            padding: 50px; border: 1px solid #00f0ff; z-index: 100;
+        }
+
+        #fail-view { border-color: #ff3300; display: none; }
+
+        button {
+            background: #000; border: 1px solid #00f0ff; color: #00f0ff;
+            padding: 10px 30px; cursor: pointer; font-family: inherit;
+            margin-top: 20px; transition: 0.2s;
+        }
+
+        button:hover { background: #00f0ff; color: #000; }
+        .red-btn { border-color: #ff3300; color: #ff3300; }
+        .red-btn:hover { background: #ff3300; color: #fff; }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <div id="sector">INIT_LINK...</div>
+        <div style="font-size: 2.5em; font-weight: 800;">ALT: <span id="dist">0</span></div>
+        <div id="stat">STATUS: OK</div>
+    </div>
+
+    <div id="start-view" class="ui-box">
+        <h1 style="letter-spacing: 12px;">SATELLITE X</h1>
+        <p style="opacity: 0.5;">[ RADAR PULSE ENABLED ]</p>
+        <button onclick="start()">CONNECT</button>
+    </div>
+
+    <div id="fail-view" class="ui-box">
+        <h1 style="color: #ff3300;">SIGNAL LOST</h1>
+        <p>RE-ENTRY FAILURE AT:</p>
+        <h2 id="last-dist" style="font-size: 3em;">0</h2>
+        <button class="red-btn" onclick="location.reload()">RE-SYNC</button>
+    </div>
+
+    <canvas id="c"></canvas>
+
+<script>
+// QUICK DEV NOTES:
+// - Collision is radial distance-based (sat.w/2)
+// - Bg shifts every 100 altitude units
+// - Rocks spin based on 'rotv'
+
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+
+let active = false;
+let score = 0;
+let health = 100;
+let frame = 0;
+let shake = 0;
+
+// Shorthand 'sat' for satellite
+const sat = {
+    x: 0, y: 0, w: 70, h: 40,
+    vx: 0, vy: 0,
+    pwr: 1.3, f: 0.88
+};
+
+let rocks = [];
+let stars = [];
+const keys = {};
+
+const atmo = [
+    { n: "EXOSPHERE", b: "#00030a" },
+    { n: "IONOSPHERE", b: "#0a0c1f" },
+    { n: "MESOSPHERE", b: "#1a132e" },
+    { n: "STRATOSPHERE", b: "#2e1c4d" }
+];
+
+function start() {
+    c.width = window.innerWidth;
+    c.height = window.innerHeight;
+    sat.x = c.width / 2;
+    sat.y = c.height / 5;
+    
+    for(let i=0; i<100; i++) {
+        stars.push({ x: Math.random()*c.width, y: Math.random()*c.height, z: Math.random()*3 });
+    }
+
+    document.getElementById('start-view').style.display = 'none';
+    active = true;
+    run();
+}
+
+window.onkeydown = (e) => keys[e.code] = true;
+window.onkeyup = (e) => keys[e.code] = false;
+
+function makeRock() {
+    let s = 30 + Math.random() * 60;
+    let pts = [];
+    let num = 6 + ~~(Math.random() * 6);
+    for(let i=0; i<num; i++) {
+        let a = (i/num) * 6.28;
+        let r = (s/3) + (Math.random() * (s/1.5));
+        pts.push({px: Math.cos(a)*r, py: Math.sin(a)*r});
+    }
+    return {
+        x: Math.random() * c.width,
+        y: c.height + 100,
+        pts: pts,
+        sz: s,
+        rot: 0,
+        rotv: (Math.random()-0.5) * 0.1,
+        v: (5 + Math.random()*5) * (1 + score/500)
+    };
+}
+
+function run() {
+    if(!active) return;
+    frame++;
+    if(shake > 0) shake *= 0.9;
+
+    let d = 1 + (score/400);
+
+    // Movement logic
+    if(keys['ArrowLeft'] || keys['KeyA']) sat.vx -= sat.pwr;
+    if(keys['ArrowRight'] || keys['KeyD']) sat.vx += sat.pwr;
+    if(keys['ArrowUp'] || keys['KeyW']) sat.vy -= sat.pwr;
+    if(keys['ArrowDown'] || keys['KeyS']) sat.vy += sat.pwr;
+
+    sat.vx *= sat.f; sat.vy *= sat.f;
+    sat.x += sat.vx; sat.y += sat.vy;
+
+    // Boundary check
+    sat.x = Math.max(0, Math.min(c.width - sat.w, sat.x));
+    sat.y = Math.max(0, Math.min(c.height - sat.h, sat.y));
+
+    score += (0.2 * d);
+    document.getElementById('dist').innerText = ~~score;
+
+    let currentAtmo = atmo[~~(score/100) % atmo.length];
+    document.getElementById('sector').innerText = currentAtmo.n;
+
+    stars.forEach(s => {
+        s.y -= (s.z * d);
+        if(s.y < 0) s.y = c.height;
+    });
+
+    if(Math.random() < 0.04 * d) rocks.push(makeRock());
+
+    rocks.forEach((r, i) => {
+        r.y -= r.v;
+        r.rot += r.rotv;
+
+        // Dist collision check
+        let dx = (sat.x + sat.w/2) - r.x;
+        let dy = (sat.y + sat.h/2) - r.y;
+        if(Math.sqrt(dx*dx + dy*dy) < r.sz * 0.8) {
+            health -= 25;
+            shake = 15;
+            rocks.splice(i, 1);
+            document.getElementById('stat').innerText = "STATUS: " + health + "%";
+            if(health <= 0) {
+                active = false;
+                document.getElementById('last-dist').innerText = ~~score;
+                document.getElementById('fail-view').style.display = 'block';
+            }
+        }
+        if(r.y < -150) rocks.splice(i, 1);
+    });
+
+    draw(currentAtmo.b);
+    requestAnimationFrame(run);
+}
+
+function draw(bg) {
+    ctx.save();
+    if(shake > 0.5) ctx.translate((Math.random()-0.5)*shake, (Math.random()-0.5)*shake);
+    
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, c.width, c.height);
+
+    ctx.fillStyle = "#fff";
+    stars.forEach(s => ctx.fillRect(s.x, s.y, s.z/2, s.z/2));
+
+    rocks.forEach(r => {
+        ctx.save();
+        ctx.translate(r.x, r.y);
+        ctx.rotate(r.rot);
+        ctx.fillStyle = "#333";
+        ctx.strokeStyle = "#555";
+        ctx.beginPath();
+        ctx.moveTo(r.pts[0].px, r.pts[0].py);
+        r.pts.forEach(p => ctx.lineTo(p.px, p.py));
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+    });
+
+    // Radar pulse mask
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    let rad = 380 + Math.sin(frame * 0.1) * 30;
+    let g = ctx.createRadialGradient(sat.x+sat.w/2, sat.y+sat.h/2, 30, sat.x+sat.w/2, sat.y+sat.h/2, rad);
+    g.addColorStop(0, 'white');
+    g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0, c.width, c.height);
+    ctx.restore();
+
+    // The Satellite - Hand drawn style
+    ctx.save();
+    ctx.translate(sat.x + sat.w/2, sat.y + sat.h/2);
+    ctx.rotate(sat.vx * 0.03);
+
+    // Panels
+    ctx.fillStyle = "#004488";
+    ctx.fillRect(-45, -8, 30, 16);
+    ctx.fillRect(15, -8, 30, 16);
+    ctx.strokeStyle = "#00ccff";
+    ctx.strokeRect(-45, -8, 30, 16);
+    ctx.strokeRect(15, -8, 30, 16);
+
+    // Core
+    ctx.fillStyle = "#d4af37";
+    ctx.fillRect(-12, -12, 24, 24);
+    
+    // Flickering signal light
+    if(frame % 20 < 10) {
+        ctx.fillStyle = "#00ffcc";
+        ctx.beginPath(); ctx.arc(0, -18, 3, 0, 7); ctx.fill();
+    }
+
+    ctx.restore();
+    ctx.restore();
+}
+
+window.onresize = () => { c.width = window.innerWidth; c.height = window.innerHeight; };
+</script>
+</body>
+</html>
